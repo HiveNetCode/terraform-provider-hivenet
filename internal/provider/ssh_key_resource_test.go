@@ -213,9 +213,37 @@ func TestSSHKeyResource_alreadyRegistered(t *testing.T) {
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{{
-			Config:      fakeProviderConfig(endpoint) + sshKeyConfig(key, ""),
-			ExpectError: regexp.MustCompile(`(?s)already registered on the account as\s+cccccccc-0000-0000-0000-000000000001`),
+			Config: fakeProviderConfig(endpoint) + sshKeyConfig(key, ""),
+			ExpectError: regexp.MustCompile(`(?s)already registered on the account as\s+cccccccc-0000-0000-0000-000000000001` +
+				`.*import \{\n\s*to = <this resource>\n\s*id = "cccccccc-0000-0000-0000-000000000001"\n\s*\}`),
 		}},
+	})
+}
+
+// TestSSHKeyResource_multipleLines checks that a second key is refused, also
+// when appended to a registered one, where no API call would catch it.
+func TestSSHKeyResource_multipleLines(t *testing.T) {
+	_, endpoint := newFakeSSHKeyAPI(t)
+	key := testPublicKey(t, "me@laptop")
+	twoKeys := key + "\n" + testPublicKey(t, "me@desktop") + "\n"
+	singleLine := regexp.MustCompile(`must be a single public key line`)
+	padded := fakeProviderConfig(endpoint) + sshKeyConfig("\n"+key+"\n\n", "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      fakeProviderConfig(endpoint) + sshKeyConfig(twoKeys, ""),
+				ExpectError: singleLine,
+			},
+			{Config: padded},
+			{
+				Config:      fakeProviderConfig(endpoint) + sshKeyConfig(twoKeys, ""),
+				ExpectError: singleLine,
+			},
+			// Destroy runs with the last config, so it must be valid.
+			{Config: padded, PlanOnly: true},
+		},
 	})
 }
 

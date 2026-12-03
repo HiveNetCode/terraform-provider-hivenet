@@ -25,7 +25,9 @@ var (
 	// The API trims Unicode spaces and U+FEFF from the name, so padding would
 	// never read back as written, and refuses control characters anywhere.
 	sshKeyNamePattern = regexp.MustCompile(`^[^\p{Z}\p{Cc}\x{FEFF}]([^\p{Cc}]*[^\p{Z}\p{Cc}\x{FEFF}])?$`)
-	uuidInText        = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+	// Blank lines around the key are fine: the API trims them.
+	sshKeySingleLine = regexp.MustCompile(`^\s*[^\r\n]*\S[^\r\n]*\s*$`)
+	uuidInText       = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 )
 
 func NewSSHKeyResource() resource.Resource {
@@ -66,8 +68,11 @@ func (r *sshKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					"the `sk-` security-key types and RSA of 2048 bits or more are accepted. Changing the key type or key data " +
 					"replaces the key; changing only the comment or surrounding whitespace is saved to state without calling " +
 					"the API. A key already registered on the account is refused; import it instead.",
-				Required:   true,
-				Validators: []validator.String{stringvalidator.LengthBetween(1, 8192)},
+				Required: true,
+				Validators: []validator.String{
+					stringvalidator.LengthBetween(1, 8192),
+					stringvalidator.RegexMatches(sshKeySingleLine, "must be a single public key line"),
+				},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(
 					func(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
 						resp.RequiresReplace = req.PlanValue.IsUnknown() ||
@@ -123,8 +128,8 @@ func (r *sshKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 	case client.IsStatus(err, http.StatusConflict):
 		detail := "This key is already registered on the account. Import it instead of registering it again."
 		if id := uuidInText.FindString(err.Error()); id != "" {
-			detail = fmt.Sprintf("This key is already registered on the account as %s. Import it instead, e.g. with an "+
-				"import block: import { to = <this resource>, id = %q }", id, id)
+			detail = fmt.Sprintf("This key is already registered on the account as %s. Import it instead, e.g. with "+
+				"this block:\n\nimport {\n  to = <this resource>\n  id = %q\n}", id, id)
 		}
 		resp.Diagnostics.AddError("Registering SSH key", err.Error()+"\n\n"+detail)
 		return
