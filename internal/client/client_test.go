@@ -191,6 +191,39 @@ func TestListImagesContainerMineFollowsCursor(t *testing.T) {
 	}
 }
 
+func TestSSHKeys(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/ssh-keys":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, ok := body["name"]; ok {
+				t.Errorf("body %v sends an empty name; the API reads it as none only when left out", body)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"k1","name":null,"fingerprint":"SHA256:x","content":"ssh-ed25519 AAAA","created_at":null}`))
+		case "GET /v1/ssh-keys/k1":
+			_, _ = w.Write([]byte(`{"id":"k1","name":"laptop","fingerprint":null,"content":"ssh-ed25519 AAAA","created_at":"2026-12-01T10:00:00.000Z"}`))
+		case "DELETE /v1/ssh-keys/k1":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	})
+
+	created, err := c.CreateSSHKey(t.Context(), CreateSSHKeyRequest{Content: "ssh-ed25519 AAAA"})
+	if err != nil || created.ID != "k1" || created.Name != nil || *created.Fingerprint != "SHA256:x" {
+		t.Fatalf("create = %+v, %v", created, err)
+	}
+	got, err := c.GetSSHKey(t.Context(), "k1")
+	if err != nil || *got.Name != "laptop" || got.Fingerprint != nil || got.CreatedAt == nil {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	if err := c.DeleteSSHKey(t.Context(), "k1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateInstance(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/instances" {
