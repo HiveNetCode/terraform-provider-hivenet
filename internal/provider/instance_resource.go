@@ -111,7 +111,8 @@ func (r *instanceResource) Schema(ctx context.Context, req resource.SchemaReques
 			"and creates a new one with a new ID. The API cannot update an instance in place yet. " +
 			"Consider `lifecycle { prevent_destroy = true }`, and use `power_state = \"stopped\"` to pause billing.\n\n" +
 			"The instance gets the SSH key registered last on your account, in the console or through the API. " +
-			"Without one, create fails. Connection details are not in the API yet: find them in the Hive Compute console.\n\n" +
+			"Without one, create fails. To manage the key here, use `hivenet_ssh_key` and give the instance " +
+			"`depends_on = [hivenet_ssh_key.<name>]`. Connection details are not in the API yet: find them in the Hive Compute console.\n\n" +
 			"If Hive terminates the instance on its own, for example after it has been stopped for 10 days, " +
 			"the next refresh removes it from state with a warning.",
 		Attributes: map[string]schema.Attribute{

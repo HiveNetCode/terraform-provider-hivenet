@@ -7,4 +7,5 @@ FEATURES:
 * **New Data Source:** `hivenet_presets`
 * **New Data Source:** `hivenet_images`
 * **New Data Source:** `hivenet_instance`
+* **New Resource:** `hivenet_ssh_key`: register, import and delete SSH public keys
 * **New Resource:** `hivenet_instance`: create from a preset and image, or import an existing instance; set `power_state`, destroy. Every other change replaces the instance

@@ -94,6 +94,7 @@ func (p *HivenetProvider) Configure(ctx context.Context, req provider.ConfigureR
 func (p *HivenetProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewInstanceResource,
+		NewSSHKeyResource,
 	}
 }
 

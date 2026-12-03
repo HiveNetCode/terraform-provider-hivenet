@@ -24,6 +24,35 @@ func init() {
 		Name: "hivenet_instance",
 		F:    sweepInstances,
 	})
+	resource.AddTestSweepers("hivenet_ssh_key", &resource.Sweeper{
+		Name: "hivenet_ssh_key",
+		F:    sweepSSHKeys,
+	})
+}
+
+// sweepSSHKeys deletes every SSH key whose name starts with acctest.NamePrefix.
+func sweepSSHKeys(_ string) error {
+	c, err := acctest.Client()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+
+	keys, err := c.ListSSHKeys(ctx)
+	if err != nil {
+		return fmt.Errorf("listing SSH keys: %w", err)
+	}
+	var errs []error
+	for _, key := range keys {
+		if key.Name == nil || !strings.HasPrefix(*key.Name, acctest.NamePrefix) {
+			continue
+		}
+		log.Printf("[INFO] deleting leaked SSH key %s (%s)", *key.Name, key.ID)
+		if err := c.DeleteSSHKey(ctx, key.ID); err != nil && !client.IsStatus(err, http.StatusNotFound) {
+			errs = append(errs, fmt.Errorf("deleting SSH key %s: %w", key.ID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // sweepInstances terminates every instance whose name starts with

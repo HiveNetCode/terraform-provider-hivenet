@@ -133,6 +133,22 @@ type ListImagesOptions struct {
 	Mine bool   // container only: the caller's saved templates
 }
 
+// SSHKey is a public key registered on the account. New instances get the
+// key registered most recently.
+type SSHKey struct {
+	ID          string  `json:"id"`
+	Name        *string `json:"name"`
+	Fingerprint *string `json:"fingerprint"`
+	Content     string  `json:"content"`
+	CreatedAt   *string `json:"created_at"`
+}
+
+// CreateSSHKeyRequest is the body of POST /ssh-keys. An empty Name means none.
+type CreateSSHKeyRequest struct {
+	Content string `json:"content"`
+	Name    string `json:"name,omitempty"`
+}
+
 // APIError is the API's error envelope plus the HTTP status.
 type APIError struct {
 	StatusCode int
@@ -230,6 +246,37 @@ func (c *Client) ListImages(ctx context.Context, opts ListImagesOptions) ([]Imag
 		q.Set("mine", "true")
 	}
 	return listAll[Image](ctx, c, "/images", q)
+}
+
+// CreateSSHKey registers a public key. A key with the same fingerprint is a
+// 409 APIError whose message names the existing key's ID.
+func (c *Client) CreateSSHKey(ctx context.Context, body CreateSSHKeyRequest) (*SSHKey, error) {
+	var key SSHKey
+	if err := c.doBody(ctx, http.MethodPost, "/ssh-keys", body, &key); err != nil {
+		return nil, err
+	}
+	return &key, nil
+}
+
+// GetSSHKey returns one key, content included. A missing, deleted or foreign
+// ID is a 404 APIError.
+func (c *Client) GetSSHKey(ctx context.Context, id string) (*SSHKey, error) {
+	var key SSHKey
+	if err := c.do(ctx, http.MethodGet, "/ssh-keys/"+url.PathEscape(id), &key); err != nil {
+		return nil, err
+	}
+	return &key, nil
+}
+
+// ListSSHKeys returns every key on the account, without content.
+func (c *Client) ListSSHKeys(ctx context.Context) ([]SSHKey, error) {
+	return listAll[SSHKey](ctx, c, "/ssh-keys", url.Values{})
+}
+
+// DeleteSSHKey deletes a key. Deleting it again succeeds; instances that
+// already have it keep it.
+func (c *Client) DeleteSSHKey(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/ssh-keys/"+url.PathEscape(id), nil)
 }
 
 // listAll follows the cursor of a paginated list endpoint to the last page.
