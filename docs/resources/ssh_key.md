@@ -3,13 +3,13 @@
 page_title: "hivenet_ssh_key Resource - hivenet"
 subcategory: ""
 description: |-
-  Registers an SSH public key on the account. Every change replaces the key.
+  Registers an SSH public key on the account. Changing the key or its name replaces it.
   A new instance gets the key registered most recently at the moment it is created; hivenet_instance has no argument to pick one. Give the instance depends_on = [hivenet_ssh_key.<name>] so the key exists first, and avoid registering other keys while instances are being created. Deleting a key does not remove it from instances that already have it.
 ---
 
 # hivenet_ssh_key (Resource)
 
-Registers an SSH public key on the account. Every change replaces the key.
+Registers an SSH public key on the account. Changing the key or its name replaces it.
 
 A new instance gets the key registered **most recently** at the moment it is created; `hivenet_instance` has no argument to pick one. Give the instance `depends_on = [hivenet_ssh_key.<name>]` so the key exists first, and avoid registering other keys while instances are being created. Deleting a key does not remove it from instances that already have it.
 
@@ -41,7 +41,7 @@ resource "hivenet_instance" "web" {
 
 ### Required
 
-- `content` (String) One OpenSSH public key line, e.g. `file("~/.ssh/id_ed25519.pub")`. Ed25519, ECDSA, the `sk-` security-key types and RSA of 2048 bits or more are accepted. Only the key type and key data are compared, so a different trailing comment or newline is not a change. A key already registered on the account is refused; import it instead.
+- `content` (String) One OpenSSH public key line, e.g. `file("~/.ssh/id_ed25519.pub")`. Ed25519, ECDSA, the `sk-` security-key types and RSA of 2048 bits or more are accepted. Changing the key type or key data replaces the key; changing only the comment or surrounding whitespace is saved to state without calling the API. A key already registered on the account is refused; import it instead.
 
 ### Optional
 

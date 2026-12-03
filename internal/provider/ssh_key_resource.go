@@ -22,8 +22,9 @@ var (
 	_ resource.ResourceWithConfigure   = &sshKeyResource{}
 	_ resource.ResourceWithImportState = &sshKeyResource{}
 
-	// The API trims the name, so padding would never read back as written.
-	sshKeyNamePattern = regexp.MustCompile(`^\S(.*\S)?$`)
+	// The API trims Unicode spaces and U+FEFF from the name, so padding would
+	// never read back as written, and refuses control characters anywhere.
+	sshKeyNamePattern = regexp.MustCompile(`^[^\p{Z}\p{Cc}\x{FEFF}]([^\p{Cc}]*[^\p{Z}\p{Cc}\x{FEFF}])?$`)
 	uuidInText        = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 )
 
@@ -49,7 +50,7 @@ func (r *sshKeyResource) Metadata(ctx context.Context, req resource.MetadataRequ
 
 func (r *sshKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Registers an SSH public key on the account. Every change replaces the key.\n\n" +
+		MarkdownDescription: "Registers an SSH public key on the account. Changing the key or its name replaces it.\n\n" +
 			"A new instance gets the key registered **most recently** at the moment it is created; `hivenet_instance` " +
 			"has no argument to pick one. Give the instance `depends_on = [hivenet_ssh_key.<name>]` so the key exists first, " +
 			"and avoid registering other keys while instances are being created. Deleting a key does not remove it from " +
@@ -62,19 +63,27 @@ func (r *sshKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			},
 			"content": schema.StringAttribute{
 				MarkdownDescription: "One OpenSSH public key line, e.g. `file(\"~/.ssh/id_ed25519.pub\")`. Ed25519, ECDSA, " +
-					"the `sk-` security-key types and RSA of 2048 bits or more are accepted. Only the key type and key data are " +
-					"compared, so a different trailing comment or newline is not a change. A key already registered on the " +
-					"account is refused; import it instead.",
-				Required:      true,
-				Validators:    []validator.String{stringvalidator.LengthBetween(1, 8192)},
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+					"the `sk-` security-key types and RSA of 2048 bits or more are accepted. Changing the key type or key data " +
+					"replaces the key; changing only the comment or surrounding whitespace is saved to state without calling " +
+					"the API. A key already registered on the account is refused; import it instead.",
+				Required:   true,
+				Validators: []validator.String{stringvalidator.LengthBetween(1, 8192)},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(
+					func(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+						resp.RequiresReplace = req.PlanValue.IsUnknown() ||
+							sshKeyIdentity(req.PlanValue.ValueString()) != sshKeyIdentity(req.StateValue.ValueString())
+					},
+					"Replaces the key when its type or data changes.",
+					"Replaces the key when its type or data changes.",
+				)},
 			},
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Label for the key, up to 100 characters.",
 				Optional:            true,
 				Validators: []validator.String{
-					stringvalidator.LengthBetween(1, 100),
-					stringvalidator.RegexMatches(sshKeyNamePattern, "must not start or end with whitespace"),
+					stringvalidator.UTF8LengthBetween(1, 100),
+					stringvalidator.RegexMatches(sshKeyNamePattern,
+						"must not start or end with whitespace, or contain control characters"),
 				},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
@@ -156,9 +165,15 @@ func (r *sshKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-// Update is never called: every attribute requires replacement.
+// Update only runs for a content change that keeps the same key, which the
+// API has nothing to store for.
 func (r *sshKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("Updating SSH key", "SSH keys cannot be updated in place. Please report this to the provider developers.")
+	var plan sshKeyResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *sshKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -180,8 +195,8 @@ func (r *sshKeyResource) ImportState(ctx context.Context, req resource.ImportSta
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// setFromSSHKey keeps the configured content when it is the same key, so a
-// comment or newline the API drops or rewrites does not plan a replacement.
+// setFromSSHKey keeps the configured content when it is the same key, so the
+// trailing newline the API trims is not read back as a change.
 func setFromSSHKey(m *sshKeyResourceModel, key *client.SSHKey) {
 	m.ID = types.StringValue(key.ID)
 	m.Name = types.StringPointerValue(key.Name)

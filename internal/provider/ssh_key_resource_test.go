@@ -27,8 +27,8 @@ type fakeSSHKey struct {
 	deleted           bool
 }
 
-// fakeSSHKeyAPI stores only the key type and data, so tests see what happens
-// when the API drops the comment and trailing newline.
+// fakeSSHKeyAPI trims the content and refuses a key already registered, as
+// machines-api does.
 type fakeSSHKeyAPI struct {
 	mu      sync.Mutex
 	keys    map[string]*fakeSSHKey
@@ -54,9 +54,9 @@ func (f *fakeSSHKeyAPI) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/ssh-keys" && r.Method == http.MethodPost {
 		var body struct{ Content, Name string }
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		content := sshKeyIdentity(body.Content)
+		content := strings.TrimSpace(body.Content)
 		for _, k := range f.keys {
-			if !k.deleted && k.content == content {
+			if !k.deleted && sshKeyIdentity(k.content) == sshKeyIdentity(content) {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = fmt.Fprintf(w, `{"error":{"code":"CONFLICT","message":"An SSH key with this fingerprint is already registered: %s.","request_id":"r"}}`, k.id)
 				return
@@ -142,9 +142,9 @@ resource "hivenet_ssh_key" "k" {
 
 func TestSSHKeyResource_lifecycle(t *testing.T) {
 	f, endpoint := newFakeSSHKeyAPI(t)
-	// As file() reads it: with a comment and a trailing newline, both of
-	// which the fake drops.
+	// As file() reads it: the fake trims the trailing newline.
 	key := testPublicKey(t, "me@laptop") + "\n"
+	newComment := strings.Replace(key, "me@laptop", "me@desktop", 1)
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -173,13 +173,33 @@ func TestSSHKeyResource_lifecycle(t *testing.T) {
 				ImportStateVerifyIgnore: []string{"content"},
 			},
 			{
-				Config: fakeProviderConfig(endpoint) + sshKeyConfig(key, "laptop"),
+				Config: fakeProviderConfig(endpoint) + sshKeyConfig(newComment, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("hivenet_ssh_key.k", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("hivenet_ssh_key.k", "id", "bbbbbbbb-0000-0000-0000-000000000001"),
+					resource.TestCheckResourceAttr("hivenet_ssh_key.k", "content", newComment),
+				),
+			},
+			{
+				Config: fakeProviderConfig(endpoint) + sshKeyConfig(newComment, "my laptop"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction("hivenet_ssh_key.k", plancheck.ResourceActionDestroyBeforeCreate),
 					},
 				},
-				Check: resource.TestCheckResourceAttr("hivenet_ssh_key.k", "name", "laptop"),
+				Check: resource.TestCheckResourceAttr("hivenet_ssh_key.k", "name", "my laptop"),
+			},
+			{
+				Config: fakeProviderConfig(endpoint) + sshKeyConfig(testPublicKey(t, "me@laptop"), "my laptop"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("hivenet_ssh_key.k", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
 			},
 		},
 	})
@@ -188,7 +208,7 @@ func TestSSHKeyResource_lifecycle(t *testing.T) {
 func TestSSHKeyResource_alreadyRegistered(t *testing.T) {
 	f, endpoint := newFakeSSHKeyAPI(t)
 	key := testPublicKey(t, "me@laptop")
-	f.add("cccccccc-0000-0000-0000-000000000001", "console", sshKeyIdentity(key))
+	f.add("cccccccc-0000-0000-0000-000000000001", "console", key)
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -228,16 +248,62 @@ func TestSSHKeyResource_deletedOutsideTerraform(t *testing.T) {
 	})
 }
 
-func TestSSHKeyResource_invalidName(t *testing.T) {
-	_, endpoint := newFakeSSHKeyAPI(t)
+// TestSSHKeyResource_importThenPlan imports a key registered elsewhere and
+// applies a config that reads it with file(): only state changes.
+func TestSSHKeyResource_importThenPlan(t *testing.T) {
+	f, endpoint := newFakeSSHKeyAPI(t)
+	key := testPublicKey(t, "me@laptop")
+	f.add("cccccccc-0000-0000-0000-000000000001", "", key)
+	config := fakeProviderConfig(endpoint) + sshKeyConfig(key+"\n", "")
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{{
-			Config:      fakeProviderConfig(endpoint) + sshKeyConfig(testPublicKey(t, "x"), " laptop"),
-			ExpectError: regexp.MustCompile(`must not start or end with whitespace`),
-		}},
+		Steps: []resource.TestStep{
+			{
+				Config:             config,
+				ResourceName:       "hivenet_ssh_key.k",
+				ImportState:        true,
+				ImportStateId:      "cccccccc-0000-0000-0000-000000000001",
+				ImportStatePersist: true,
+			},
+			{
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("hivenet_ssh_key.k", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.TestCheckResourceAttr("hivenet_ssh_key.k", "id", "cccccccc-0000-0000-0000-000000000001"),
+			},
+		},
 	})
+	if f.creates != 0 {
+		t.Errorf("%d keys registered, want 0", f.creates)
+	}
+}
+
+func TestSSHKeyResource_invalidName(t *testing.T) {
+	_, endpoint := newFakeSSHKeyAPI(t)
+
+	for _, name := range []string{" laptop", "laptop\n", "\u00a0laptop", "laptop\u3000", "\ufefflaptop", "lap\ttop"} {
+		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Steps: []resource.TestStep{{
+					Config:      fakeProviderConfig(endpoint) + sshKeyConfig(testPublicKey(t, "x"), name),
+					ExpectError: regexp.MustCompile(`must not start or end with whitespace`),
+				}},
+			})
+		})
+	}
+}
+
+func TestSSHKeyNamePattern(t *testing.T) {
+	for _, name := range []string{"a", "my laptop", "ноутбук Андрія", "work 🔑"} {
+		if !sshKeyNamePattern.MatchString(name) {
+			t.Errorf("%q refused", name)
+		}
+	}
 }
 
 func TestSSHKeyIdentity(t *testing.T) {
