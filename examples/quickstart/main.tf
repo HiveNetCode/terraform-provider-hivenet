@@ -1,6 +1,9 @@
 # Registers your SSH key and creates an Ubuntu VM on the cheapest preset in a
 # region. Set HIVENET_TOKEN to an API key first.
 terraform {
+  # For the lifecycle precondition.
+  required_version = ">= 1.2"
+
   required_providers {
     hivenet = {
       source  = "hivenetcode/hivenet"
@@ -33,14 +36,19 @@ data "hivenet_presets" "region" {
   region = var.region
 }
 
+# The cheapest preset, using the discounted price when there is one.
 locals {
-  priced   = [for p in data.hivenet_presets.region.presets : p if p.hourly_price != null]
-  cheapest = length(local.priced) > 0 ? [for p in local.priced : p if p.hourly_price == min(local.priced[*].hourly_price...)][0] : null
+  prices = {
+    for p in data.hivenet_presets.region.presets :
+    p.id => coalesce(p.price_discounted, p.hourly_price)
+    if p.price_discounted != null || p.hourly_price != null
+  }
+  cheapest_id = length(local.prices) > 0 ? [for id, price in local.prices : id if price == min(values(local.prices)...)][0] : null
 }
 
 resource "hivenet_instance" "quickstart" {
   name       = "quickstart"
-  preset_id  = try(local.cheapest.id, null)
+  preset_id  = local.cheapest_id
   image_type = "vm"
   image_id   = "ubuntu24.04"
 
@@ -49,7 +57,7 @@ resource "hivenet_instance" "quickstart" {
 
   lifecycle {
     precondition {
-      condition     = local.cheapest != null
+      condition     = local.cheapest_id != null
       error_message = "No presets with a price in region ${var.region}. Pick a region from the hivenet_regions data source."
     }
   }
