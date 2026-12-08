@@ -15,7 +15,8 @@ The Hivenet provider manages Hivenet Compute resources through the public API.
 terraform {
   required_providers {
     hivenet = {
-      source = "hivenetcode/hivenet"
+      source  = "hivenetcode/hivenet"
+      version = "~> 0.1"
     }
   }
 }
