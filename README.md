@@ -1,8 +1,23 @@
 # Terraform Provider for Hivenet Compute
 
-`terraform-provider-hivenet` lets you manage Hivenet Compute resources with Terraform or OpenTofu. It wraps the public API (`api.hivecompute.ai/v1`) so you can create, update, import and destroy containers and VMs, register SSH keys, and look up regions, presets and images from your configuration.
+`terraform-provider-hivenet` lets you manage Hivenet Compute resources with Terraform or OpenTofu. It wraps the public API (`api.hivecompute.ai/v1`) so you can create, import, start, stop and destroy containers and VMs, register SSH keys, and look up regions, presets and images from your configuration.
 
-Status: in development, not yet published to the registries.
+Status: public preview. Apart from `power_state`, any change to an instance replaces it.
+
+## Using the provider
+
+```hcl
+terraform {
+  required_providers {
+    hivenet = {
+      source  = "hivenetcode/hivenet"
+      version = "~> 0.1"
+    }
+  }
+}
+```
+
+Set `HIVENET_TOKEN` to an API key and run `terraform init` (or `tofu init`). [`examples/quickstart`](examples/quickstart/main.tf) registers your SSH key and creates an Ubuntu VM on the cheapest preset in a region. Every resource and data source is documented in [`docs/`](docs/) and on the [Terraform Registry](https://registry.terraform.io/providers/hivenetcode/hivenet/latest/docs).
 
 ## Requirements
 
@@ -59,4 +74,4 @@ In CI, `.github/workflows/acceptance.yml` runs on every push to `main`, nightly 
 
 ## Releasing
 
-Push a `v*` tag. The release workflow builds signed binaries for linux, darwin and windows (amd64, arm64) with GoReleaser. It needs the `GPG_PRIVATE_KEY` and `PASSPHRASE` repository secrets.
+Set the date on the version's heading in `CHANGELOG.md`, merge, then push a `v*` tag on `main`. The release workflow builds signed binaries for linux, darwin and windows (amd64, arm64) with GoReleaser. It needs the `GPG_PRIVATE_KEY` and `PASSPHRASE` repository secrets. Both registries pick up new GitHub releases on their own: the Terraform Registry through its webhook, the OpenTofu registry on its next scan.

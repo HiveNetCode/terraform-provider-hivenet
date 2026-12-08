@@ -1,7 +1,8 @@
 terraform {
   required_providers {
     hivenet = {
-      source = "hivenetcode/hivenet"
+      source  = "hivenetcode/hivenet"
+      version = "~> 0.1"
     }
   }
 }
