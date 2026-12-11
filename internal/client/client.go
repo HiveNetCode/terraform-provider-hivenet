@@ -47,7 +47,8 @@ type Instance struct {
 	ID                string             `json:"instance_id"`
 	Name              string             `json:"name"`
 	Status            Status             `json:"status"`
-	Region            string             `json:"region"`
+	Region            string             `json:"region"` // location name on older APIs, else the region code
+	Location          string             `json:"location"`
 	GPUType           string             `json:"gpu_type"`
 	Size              string             `json:"size"`
 	CPUCount          int64              `json:"cpu_count"`

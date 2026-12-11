@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"time"
@@ -120,7 +121,7 @@ func instanceToModel(inst *client.Instance) instanceModel {
 		ID:                types.StringValue(inst.ID),
 		Name:              types.StringValue(inst.Name),
 		Status:            types.StringValue(string(inst.Status)),
-		Location:          types.StringValue(inst.Region),
+		Location:          types.StringValue(cmp.Or(inst.Location, inst.Region)),
 		GPUType:           types.StringValue(inst.GPUType),
 		Size:              types.StringValue(inst.Size),
 		CPUCount:          types.Int64Value(inst.CPUCount),

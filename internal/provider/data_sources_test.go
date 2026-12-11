@@ -14,6 +14,7 @@ import (
 
 // Instances as the API really sends them: enums as numbers, timestamps
 // as protobuf objects, and a zero termination_reason on a live instance.
+// No location field: region holds the location name, as on older APIs.
 const (
 	fakeRunningInstance = `{"instance_id":"11111111-1111-1111-1111-111111111111","name":"web","status":3,
 		"region":"france-2","gpu_type":"RTX 4090","size":"1 x GPU","cpu_count":8,"resources":"1 x RTX 4090",
