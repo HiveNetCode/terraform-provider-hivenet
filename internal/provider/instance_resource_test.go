@@ -160,7 +160,7 @@ func (f *fakeInstanceAPI) writeInstance(w io.Writer, id string, inst *fakeInstan
 	if inst.status == "ERRORED" {
 		reason = "image pull failed"
 	}
-	_, _ = fmt.Fprintf(w, `{"instance_id":%q,"name":%q,"status":%d,"region":"france-2","gpu_type":"RTX 4090",
+	_, _ = fmt.Fprintf(w, `{"instance_id":%q,"name":%q,"status":%d,"region":"FR","location":"france-2","gpu_type":"RTX 4090",
 		"size":"1 x GPU","cpu_count":8,"resources":"1 x RTX 4090","bandwidth":1000,"storage_used_gb":100,
 		"hourly_rate":0.5,"started_at":{"seconds":"1793908800","nanos":0},"termination_reason":1,
 		"guest_ready":1,"guest_ready_reason":%q}`, id, inst.name, fakeStatusNumbers[inst.status], reason)
