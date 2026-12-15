@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -26,11 +27,17 @@ const (
 )
 
 // fakeAPI serves the /v1 routes the data sources use and records User-Agents.
-func fakeAPI(t *testing.T) (endpoint string, userAgents *[]string) {
+func fakeAPI(t *testing.T) (endpoint string, userAgents func() []string) {
 	t.Helper()
-	var agents []string
+	var (
+		mu     sync.Mutex
+		agents []string
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Terraform reads data sources concurrently.
+		mu.Lock()
 		agents = append(agents, r.UserAgent())
+		mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":{"code":"UNAUTHORIZED","message":"Invalid API key.","request_id":"r"}}`))
@@ -75,7 +82,11 @@ func fakeAPI(t *testing.T) (endpoint string, userAgents *[]string) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/v1", &agents
+	return srv.URL + "/v1", func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), agents...)
+	}
 }
 
 func fakeProviderConfig(endpoint string) string {
@@ -148,7 +159,7 @@ data "hivenet_instance" "terminated" {
 		},
 	})
 
-	for _, ua := range *agents {
+	for _, ua := range agents() {
 		if ua != "terraform-provider-hivenet/test" {
 			t.Errorf("User-Agent = %q, want terraform-provider-hivenet/test", ua)
 		}
@@ -249,8 +260,8 @@ func TestImagesDataSource_invalidConfig(t *testing.T) {
 			})
 		})
 	}
-	if len(*agents) != 0 {
-		t.Errorf("%d API calls, want none: invalid config must fail before reading", len(*agents))
+	if n := len(agents()); n != 0 {
+		t.Errorf("%d API calls, want none: invalid config must fail before reading", n)
 	}
 }
 
