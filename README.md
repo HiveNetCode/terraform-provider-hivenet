@@ -70,7 +70,13 @@ Until the API can create instances, `hivenet_instance` is tested on one long-liv
 
 Name every test resource with the `tf-acc-` prefix (`acctest.NamePrefix`). The sweeper terminates anything carrying it.
 
-In CI, `.github/workflows/acceptance.yml` runs on every push to `main`, nightly at 03:00 UTC, and on demand (tick **gpu** to include GPU tests). It reads the key from Vault over GitHub OIDC, using the `VAULT_ADDR` and `VAULT_SECRET_PATH` repository secrets, so it does not run on pull requests; run them locally from a branch. After the tests it sweeps leaked resources and writes the month's spend to the job summary.
+`TestAccInstanceResource_gpu` creates an instance on the GPU preset from a GPU-capable Ubuntu image, stops it and destroys it. It bills a GPU, so it runs only with `HIVENET_ACC_GPU=1`:
+
+```sh
+TF_ACC=1 HIVENET_ACC_GPU=1 go test -v -count=1 -run TestAccInstanceResource_gpu ./internal/provider/
+```
+
+In CI, `.github/workflows/acceptance.yml` runs on every push to `main`, nightly at 03:00 UTC, and on demand (tick **gpu** to include GPU tests, in the Terraform 1.14 job only). It reads the key from Vault over GitHub OIDC, using the `VAULT_ADDR` and `VAULT_SECRET_PATH` repository secrets, so it does not run on pull requests; run them locally from a branch. After the tests it sweeps leaked resources and writes the month's spend to the job summary.
 
 ## Releasing
 

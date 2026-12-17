@@ -86,7 +86,8 @@ jobs:
       - run: go mod download
       - env:
           TF_ACC: '1'
-          HIVENET_ACC_GPU: ${{ inputs.gpu && '1' || '' }}
+          # One job is enough: the CLI does not change GPU behaviour, and each run bills a GPU.
+          HIVENET_ACC_GPU: ${{ inputs.gpu && matrix.version == '1.14.*' && '1' || '' }}
           # Not secret; a repository variable so the test skips until it is set.
           HIVENET_ACC_INSTANCE_ID: ${{ vars.HIVENET_ACC_INSTANCE_ID }}
         run: go test -v -cover -timeout 50m ./internal/provider/
