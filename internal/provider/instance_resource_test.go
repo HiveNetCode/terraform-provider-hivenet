@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -842,6 +843,66 @@ resource "hivenet_instance" "test" {
 						plancheck.ExpectResourceAction("hivenet_instance.test", plancheck.ResourceActionDestroyBeforeCreate),
 					},
 				},
+			},
+		},
+	})
+}
+
+// TestAccInstanceResource_gpu creates an instance on the GPU preset from a
+// GPU-capable Ubuntu image, stops it and destroys it. It bills a GPU, so it
+// runs only with HIVENET_ACC_GPU=1.
+func TestAccInstanceResource_gpu(t *testing.T) {
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skipf("acceptance test: set %s=1 to run", resource.EnvTfAcc)
+	}
+	preset := acctest.GPUPreset(t)
+	name := sdkacctest.RandomWithPrefix(acctest.NamePrefix + "gpu")
+	cfg := func(powerState string) string {
+		return fmt.Sprintf(`
+data "hivenet_images" "gpu" {
+  type          = "vm"
+  name_regex    = "^Ubuntu"
+  gpu_supported = true
+}
+
+resource "hivenet_instance" "test" {
+  name        = %q
+  preset_id   = %q
+  image_type  = "vm"
+  image_id    = data.hivenet_images.gpu.images[0].id
+  power_state = %q
+
+  lifecycle {
+    precondition {
+      condition     = length(data.hivenet_images.gpu.images) > 0
+      error_message = "No Ubuntu VM image with gpu_supported = true on this account."
+    }
+  }
+}
+`, name, preset, powerState)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckInstancesTerminated,
+		Steps: []resource.TestStep{
+			{
+				Config: cfg("running"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("hivenet_instance.test", "status", "RUNNING"),
+					resource.TestCheckResourceAttrPair("hivenet_instance.test", "image_id", "data.hivenet_images.gpu", "images.0.id"),
+					resource.TestCheckResourceAttrWith("hivenet_instance.test", "gpu_type", func(v string) error {
+						if v == "" {
+							return errors.New("gpu_type is empty on a GPU preset")
+						}
+						return nil
+					}),
+				),
+			},
+			{
+				Config: cfg("stopped"),
+				Check:  resource.TestCheckResourceAttr("hivenet_instance.test", "status", "STOPPED"),
 			},
 		},
 	})
