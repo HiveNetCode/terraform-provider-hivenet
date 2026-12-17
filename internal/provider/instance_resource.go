@@ -265,6 +265,9 @@ func (r *instanceResource) Create(ctx context.Context, req resource.CreateReques
 		msg := err.Error()
 		if errors.Is(err, errInstanceFailed) {
 			msg += ". It is not billed. Terraform marks it tainted, so the next apply terminates it and creates a new one"
+		} else if errors.As(err, new(*waitInterruptedError)) {
+			msg += ".\n\nTerraform marks the instance tainted, so the next apply replaces it. " +
+				"If it reaches RUNNING anyway, run terraform untaint on it to keep it"
 		}
 		resp.Diagnostics.AddError("Waiting for the new instance", msg)
 		return
@@ -462,7 +465,11 @@ func (r *instanceResource) setPowerState(ctx context.Context, id, want string, t
 		err = r.client.StopInstance(ctx, id)
 	}
 	if client.IsStatus(err, http.StatusConflict) {
-		return nil, fmt.Errorf("instance %s is terminated or failed and cannot be set to %s: %w", id, want, err)
+		if want == powerStateRunning {
+			return nil, fmt.Errorf("%w\n\nInstance %s cannot be started now: its location may have no capacity, "+
+				"in which case retry later, or it is terminated or failed", err, id)
+		}
+		return nil, fmt.Errorf("%w\n\nInstance %s cannot be stopped: it is terminated", err, id)
 	}
 	if err != nil {
 		return nil, err
@@ -473,6 +480,12 @@ func (r *instanceResource) setPowerState(ctx context.Context, id, want string, t
 // errInstanceFailed marks a wait that ended because the instance is FAILED,
 // which is final.
 var errInstanceFailed = errors.New("it never started and cannot be started")
+
+// waitInterruptedError is a wait that timed out or was cancelled, while the
+// instance may still settle.
+type waitInterruptedError struct{ msg string }
+
+func (e *waitInterruptedError) Error() string { return e.msg }
 
 // waitForStatus polls until the instance reaches target or ctx ends; callers
 // put the whole operation's deadline on ctx and pass its length as timeout
@@ -508,13 +521,16 @@ func waitForStatus(ctx context.Context, c *client.Client, id string, target clie
 		select {
 		case <-ctx.Done():
 			msg := fmt.Sprintf("timed out after %s waiting for instance %s to be %s", timeout, id, target)
+			if errors.Is(ctx.Err(), context.Canceled) {
+				msg = fmt.Sprintf("cancelled while waiting for instance %s to be %s", id, target)
+			}
 			if last != nil {
 				msg += fmt.Sprintf("; last status %s", last.Status)
 				if last.GuestReadyReason != "" {
 					msg += " (" + last.GuestReadyReason + ")"
 				}
 			}
-			return nil, errors.New(msg)
+			return nil, &waitInterruptedError{msg}
 		case <-time.After(pollInterval):
 		}
 	}
