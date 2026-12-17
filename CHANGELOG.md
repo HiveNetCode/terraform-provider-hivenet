@@ -7,6 +7,9 @@ ENHANCEMENTS:
 BUG FIXES:
 
 * `hivenet_instance`: `location` reads the API's new `location` field, so it stays the datacenter name (e.g. `france-2`) when the API's `region` becomes a region code
+* `hivenet_instance`: a start refused for lack of capacity no longer reports the instance as terminated
+* `hivenet_instance`: an interrupted wait, e.g. Ctrl-C during create, reports "cancelled" instead of a timeout
+* Quickstart: skips $0 internal presets when picking the cheapest one
 
 ## 0.1.0 (December 8, 2026)
 

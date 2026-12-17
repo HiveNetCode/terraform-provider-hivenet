@@ -36,6 +36,8 @@ type fakeInstance struct {
 	next []string
 	// startTo overrides the statuses a start steps through.
 	startTo []string
+	// noCapacity makes starts answer 409.
+	noCapacity bool
 }
 
 // fakeInstanceAPI is a stateful /v1/instances fake for the resource tests.
@@ -49,8 +51,8 @@ type fakeInstanceAPI struct {
 	// whose outcome is unknown.
 	createFails        int
 	createStillHappens bool
-	// provisionFails makes the next created instance end FAILED.
-	provisionFails bool
+	// provisionTo overrides the statuses the next created instance steps through.
+	provisionTo []string
 }
 
 func newFakeInstanceAPI(t *testing.T, statuses map[string]string) (*fakeInstanceAPI, string) {
@@ -96,6 +98,10 @@ func (f *fakeInstanceAPI) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":{"code":"CONFLICT","message":"This instance failed to provision and cannot be started. ` +
 				`Terminate it and create a new one.","request_id":"r"}}`))
+			return
+		case action == "start" && inst.noCapacity:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"CONFLICT","message":"No capacity available in this location.","request_id":"r"}}`))
 			return
 		case action == "start" && inst.startTo != nil:
 			inst.next = inst.startTo
@@ -150,8 +156,8 @@ func (f *fakeInstanceAPI) serveCollection(w http.ResponseWriter, r *http.Request
 	f.created++
 	id := fmt.Sprintf("aaaaaaaa-0000-0000-0000-%012d", f.created)
 	inst := &fakeInstance{name: body.Name, status: "CREATED", next: []string{"STARTING", "RUNNING"}}
-	if f.provisionFails {
-		inst.next, f.provisionFails = []string{"STARTING", "FAILED"}, false
+	if f.provisionTo != nil {
+		inst.next, f.provisionTo = f.provisionTo, nil
 	}
 	f.instances[id] = inst
 	if status != 0 {
@@ -197,7 +203,21 @@ func (f *fakeInstanceAPI) failStarts(id string) {
 func (f *fakeInstanceAPI) failNextProvision() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.provisionFails = true
+	f.provisionTo = []string{"STARTING", "FAILED"}
+}
+
+// hangNextProvision makes the next created instance stay STARTING.
+func (f *fakeInstanceAPI) hangNextProvision() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.provisionTo = []string{"STARTING"}
+}
+
+// noCapacity makes later starts of id answer 409, as when its location is full.
+func (f *fakeInstanceAPI) noCapacity(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.instances[id].noCapacity = true
 }
 
 // failNextCreate makes the next create answer status; with stillCreates the
@@ -394,6 +414,71 @@ resource "hivenet_instance" "web" {
 `,
 				// Terraform wraps long error lines, hence (?s).
 				ExpectError: regexp.MustCompile(`(?s)timed out after 1s waiting.*RUNNING; last status ERRORED.*image pull failed`),
+			},
+		},
+	})
+}
+
+func TestInstanceResource_startNoCapacity(t *testing.T) {
+	fastPolling(t)
+	f, endpoint := newFakeInstanceAPI(t, map[string]string{fakeID: "STOPPED"})
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: fakeProviderConfig(endpoint) + importBlock() + instanceConfig("stopped"),
+			},
+			{
+				PreConfig:   func() { f.noCapacity(fakeID) },
+				Config:      fakeProviderConfig(endpoint) + instanceConfig("running"),
+				ExpectError: regexp.MustCompile(`No capacity available(?s).*cannot be started now.*no\s+capacity.*retry\s+later`),
+			},
+		},
+	})
+}
+
+func TestWaitForStatus_cancelledOrTimedOut(t *testing.T) {
+	fastPolling(t)
+	_, endpoint := newFakeInstanceAPI(t, map[string]string{fakeID: "STARTING"})
+	c := client.New(endpoint, "test-token", "test")
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	_, err := waitForStatus(cancelled, c, fakeID, statusRunning, time.Hour)
+	if err == nil || !strings.HasPrefix(err.Error(), "cancelled while waiting") || !strings.Contains(err.Error(), "last status STARTING") {
+		t.Errorf("cancelled wait: %v", err)
+	}
+
+	deadline, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
+	_, err = waitForStatus(deadline, c, fakeID, statusRunning, 50*time.Millisecond)
+	if err == nil || !strings.HasPrefix(err.Error(), "timed out after 50ms") {
+		t.Errorf("timed-out wait: %v", err)
+	}
+}
+
+func TestInstanceResource_createTimeoutTaints(t *testing.T) {
+	fastPolling(t)
+	f, endpoint := newFakeInstanceAPI(t, nil)
+	cfg := fakeProviderConfig(endpoint) + strings.Replace(createConfig("web-1", "ubuntu24.04", "running"),
+		"\n}\n", "\n  timeouts {\n    create = \"1s\"\n  }\n}\n", 1)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				PreConfig:   f.hangNextProvision,
+				Config:      cfg,
+				ExpectError: regexp.MustCompile(`timed out after 1s(?s).*tainted.*terraform\s+untaint`),
+			},
+			{
+				Config: cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("hivenet_instance.web", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
 			},
 		},
 	})

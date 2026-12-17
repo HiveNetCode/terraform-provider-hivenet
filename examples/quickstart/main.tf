@@ -36,12 +36,13 @@ data "hivenet_presets" "region" {
   region = var.region
 }
 
-# The cheapest preset, using the discounted price when there is one.
+# The cheapest paid preset, using the discounted price when there is one.
+# $0 presets are internal ones that some accounts can see.
 locals {
   prices = {
     for p in data.hivenet_presets.region.presets :
     p.id => coalesce(p.price_discounted, p.hourly_price)
-    if p.price_discounted != null || p.hourly_price != null
+    if coalesce(p.price_discounted, p.hourly_price, 0) > 0
   }
   cheapest_id = length(local.prices) > 0 ? [for id, price in local.prices : id if price == min(values(local.prices)...)][0] : null
 }
