@@ -62,6 +62,7 @@ type Instance struct {
 	StartedAt         *Timestamp         `json:"started_at"`
 	TerminatedAt      *Timestamp         `json:"terminated_at"`
 	TerminationReason *TerminationReason `json:"termination_reason"`
+	StatusReason      StatusReason       `json:"status_reason"`
 	GuestReady        GuestReady         `json:"guest_ready"`
 	GuestReadyReason  string             `json:"guest_ready_reason"`
 }

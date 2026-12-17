@@ -42,7 +42,7 @@ output "training_status" {
 - `resources` (String) Human-readable summary of the allocated hardware.
 - `size` (String) Headline shape, e.g. `8 x GPU`.
 - `started_at` (String) When the instance last entered `RUNNING` (RFC 3339). Null if it never has.
-- `status` (String) Lifecycle state, e.g. `RUNNING`, `STOPPED` or `TERMINATED`.
+- `status` (String) Lifecycle state, e.g. `RUNNING`, `STOPPED`, `FAILED` or `TERMINATED`.
 - `storage_gb` (Number) Disk provisioned for the instance, in GB.
 - `terminated_at` (String) When the instance was terminated (RFC 3339). Null if it has not been.
 - `termination_reason` (String) Why the instance was terminated, e.g. `USER_INITIATED` or `CREDIT_EXHAUSTION`. Null if it has not been.

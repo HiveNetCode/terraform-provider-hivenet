@@ -57,3 +57,33 @@ func TestInstanceEnumsDecodeBothShapes(t *testing.T) {
 		})
 	}
 }
+
+func TestInstanceDecodesFailed(t *testing.T) {
+	cases := map[string]string{
+		"documented": `{"status":"FAILED","status_reason":"PROVISIONING_FAILED"}`,
+		"protobuf":   `{"status":10,"status_reason":"PROVISIONING_FAILED"}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			var inst Instance
+			if err := json.Unmarshal([]byte(body), &inst); err != nil {
+				t.Fatal(err)
+			}
+			if inst.Status != "FAILED" || inst.StatusReason != "PROVISIONING_FAILED" {
+				t.Errorf("got status %q, reason %q", inst.Status, inst.StatusReason)
+			}
+		})
+	}
+}
+
+func TestStatusReasonIgnoresNonNames(t *testing.T) {
+	for _, body := range []string{`{"status_reason":null}`, `{"status_reason":8}`, `{}`} {
+		var inst Instance
+		if err := json.Unmarshal([]byte(body), &inst); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if inst.StatusReason != "" {
+			t.Errorf("%s: StatusReason = %q, want empty", body, inst.StatusReason)
+		}
+	}
+}

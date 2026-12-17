@@ -33,6 +33,7 @@ const (
 	statusPaused      client.Status = "PAUSED"
 	statusTerminating client.Status = "TERMINATING"
 	statusTerminated  client.Status = "TERMINATED"
+	statusFailed      client.Status = "FAILED"
 
 	// A start can take 15 minutes, plus up to 5 to attach storage.
 	defaultPowerTimeout     = 20 * time.Minute
@@ -151,7 +152,9 @@ func (r *instanceResource) Schema(ctx context.Context, req resource.SchemaReques
 				"Windows images cannot be created through the API yet. Required to create."),
 			"status": schema.StringAttribute{
 				MarkdownDescription: "Lifecycle state, e.g. `RUNNING` or `STOPPED`. `PAUSED` means the host is unreachable; " +
-					"`ERRORED` means the instance failed to start or crashed. Both count as `running` for `power_state`.",
+					"`ERRORED` means the instance failed to start or crashed. Both count as `running` for `power_state`. " +
+					"`FAILED` means the create never got the instance running: it cannot be started, is not billed, " +
+					"and a create that ends in it fails and leaves the instance tainted.",
 				Computed: true,
 			},
 			"location": stable("Datacenter the instance runs in, e.g. `france-2`."),
@@ -259,7 +262,11 @@ func (r *instanceResource) Create(ctx context.Context, req resource.CreateReques
 		inst, err = r.setPowerState(ctx, plan.ID.ValueString(), powerStateStopped, timeout)
 	}
 	if err != nil {
-		resp.Diagnostics.AddError("Waiting for the new instance", err.Error())
+		msg := err.Error()
+		if errors.Is(err, errInstanceFailed) {
+			msg += ". It is not billed. Terraform marks it tainted, so the next apply terminates it and creates a new one"
+		}
+		resp.Diagnostics.AddError("Waiting for the new instance", msg)
 		return
 	}
 	setFromInstance(&plan, inst)
@@ -353,6 +360,10 @@ func (r *instanceResource) Read(ctx context.Context, req resource.ReadRequest, r
 	case statusErrored:
 		resp.Diagnostics.AddWarning("Instance is in an error state",
 			strings.TrimSpace(fmt.Sprintf("Instance %s is ERRORED. %s", inst.ID, inst.GuestReadyReason)))
+	case statusFailed:
+		resp.Diagnostics.AddWarning("Instance failed to provision",
+			fmt.Sprintf("Instance %s is FAILED: it never started and cannot be started. It is not billed. "+
+				"Replace it, for example with terraform apply -replace, or remove it from the configuration.", inst.ID))
 	}
 
 	setFromInstance(&state, inst)
@@ -451,7 +462,7 @@ func (r *instanceResource) setPowerState(ctx context.Context, id, want string, t
 		err = r.client.StopInstance(ctx, id)
 	}
 	if client.IsStatus(err, http.StatusConflict) {
-		return nil, fmt.Errorf("instance %s is terminated and cannot be set to %s: %w", id, want, err)
+		return nil, fmt.Errorf("instance %s is terminated or failed and cannot be set to %s: %w", id, want, err)
 	}
 	if err != nil {
 		return nil, err
@@ -459,10 +470,14 @@ func (r *instanceResource) setPowerState(ctx context.Context, id, want string, t
 	return waitForStatus(ctx, r.client, id, target, timeout)
 }
 
+// errInstanceFailed marks a wait that ended because the instance is FAILED,
+// which is final.
+var errInstanceFailed = errors.New("it never started and cannot be started")
+
 // waitForStatus polls until the instance reaches target or ctx ends; callers
 // put the whole operation's deadline on ctx and pass its length as timeout
-// for the error message. Reaching TERMINATING or TERMINATED on the way to
-// another target is an error. When target is TERMINATED, a 404 also counts as
+// for the error message. Reaching TERMINATING, TERMINATED or FAILED on the way
+// to another target is an error. When target is TERMINATED, a 404 also counts as
 // done and the returned instance is nil.
 func waitForStatus(ctx context.Context, c *client.Client, id string, target client.Status, timeout time.Duration) (*client.Instance, error) {
 	var last *client.Instance
@@ -476,6 +491,13 @@ func waitForStatus(ctx context.Context, c *client.Client, id string, target clie
 			}
 			if target != statusTerminated && (inst.Status == statusTerminating || inst.Status == statusTerminated) {
 				return nil, fmt.Errorf("instance %s became %s while waiting for %s", id, inst.Status, target)
+			}
+			if target != statusTerminated && inst.Status == statusFailed {
+				reason := ""
+				if inst.StatusReason != "" {
+					reason = " (" + string(inst.StatusReason) + ")"
+				}
+				return nil, fmt.Errorf("instance %s is FAILED%s: %w", id, reason, errInstanceFailed)
 			}
 		case target == statusTerminated && client.IsStatus(err, http.StatusNotFound):
 			return nil, nil
