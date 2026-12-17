@@ -26,7 +26,7 @@ import (
 // Enum numbers the API sends for status.
 var fakeStatusNumbers = map[string]int{
 	"CREATED": 0, "DEPLOYED": 1, "STARTING": 2, "RUNNING": 3, "ERRORED": 4,
-	"TERMINATING": 5, "TERMINATED": 6, "STOPPING": 7, "STOPPED": 8, "PAUSED": 9,
+	"TERMINATING": 5, "TERMINATED": 6, "STOPPING": 7, "STOPPED": 8, "PAUSED": 9, "FAILED": 10,
 }
 
 type fakeInstance struct {
@@ -49,6 +49,8 @@ type fakeInstanceAPI struct {
 	// whose outcome is unknown.
 	createFails        int
 	createStillHappens bool
+	// provisionFails makes the next created instance end FAILED.
+	provisionFails bool
 }
 
 func newFakeInstanceAPI(t *testing.T, statuses map[string]string) (*fakeInstanceAPI, string) {
@@ -89,6 +91,11 @@ func (f *fakeInstanceAPI) serve(w http.ResponseWriter, r *http.Request) {
 		case action == "terminate" && inst.status == "TERMINATED", action != "terminate" && gone:
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":{"code":"CONFLICT","message":"Instance is terminated.","request_id":"r"}}`))
+			return
+		case action == "start" && inst.status == "FAILED":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"CONFLICT","message":"This instance failed to provision and cannot be started. ` +
+				`Terminate it and create a new one.","request_id":"r"}}`))
 			return
 		case action == "start" && inst.startTo != nil:
 			inst.next = inst.startTo
@@ -143,6 +150,9 @@ func (f *fakeInstanceAPI) serveCollection(w http.ResponseWriter, r *http.Request
 	f.created++
 	id := fmt.Sprintf("aaaaaaaa-0000-0000-0000-%012d", f.created)
 	inst := &fakeInstance{name: body.Name, status: "CREATED", next: []string{"STARTING", "RUNNING"}}
+	if f.provisionFails {
+		inst.next, f.provisionFails = []string{"STARTING", "FAILED"}, false
+	}
 	f.instances[id] = inst
 	if status != 0 {
 		w.WriteHeader(status)
@@ -156,14 +166,17 @@ func (f *fakeInstanceAPI) serveCollection(w http.ResponseWriter, r *http.Request
 }
 
 func (f *fakeInstanceAPI) writeInstance(w io.Writer, id string, inst *fakeInstance) {
-	reason := ""
-	if inst.status == "ERRORED" {
+	reason, statusReason := "", "null"
+	switch inst.status {
+	case "ERRORED":
 		reason = "image pull failed"
+	case "FAILED":
+		statusReason = `"PROVISIONING_FAILED"`
 	}
 	_, _ = fmt.Fprintf(w, `{"instance_id":%q,"name":%q,"status":%d,"region":"FR","location":"france-2","gpu_type":"RTX 4090",
 		"size":"1 x GPU","cpu_count":8,"resources":"1 x RTX 4090","bandwidth":1000,"storage_used_gb":100,
-		"hourly_rate":0.5,"started_at":{"seconds":"1793908800","nanos":0},"termination_reason":1,
-		"guest_ready":1,"guest_ready_reason":%q}`, id, inst.name, fakeStatusNumbers[inst.status], reason)
+		"hourly_rate":0.5,"started_at":{"seconds":"1793908800","nanos":0},"termination_reason":1,"status_reason":%s,
+		"guest_ready":1,"guest_ready_reason":%q}`, id, inst.name, fakeStatusNumbers[inst.status], statusReason, reason)
 }
 
 // set changes an instance behind Terraform's back, as Hive would.
@@ -178,6 +191,13 @@ func (f *fakeInstanceAPI) failStarts(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.instances[id].startTo = []string{"STARTING", "ERRORED"}
+}
+
+// failNextProvision makes the next created instance end FAILED.
+func (f *fakeInstanceAPI) failNextProvision() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.provisionFails = true
 }
 
 // failNextCreate makes the next create answer status; with stillCreates the
@@ -452,6 +472,44 @@ func TestInstanceResource_createAndReplace(t *testing.T) {
 	})
 
 	want := []string{"create web-1 ubuntu24.04", "terminate " + first, "create web-1 debian12", "terminate " + second}
+	if got := f.actionLog(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("API actions = %v, want %v", got, want)
+	}
+}
+
+func TestInstanceResource_createFailed(t *testing.T) {
+	fastPolling(t)
+	f, endpoint := newFakeInstanceAPI(t, nil)
+	first, second := "aaaaaaaa-0000-0000-0000-000000000001", "aaaaaaaa-0000-0000-0000-000000000002"
+	// A short timeout, so missing FAILED handling fails here instead of hanging.
+	cfg := fakeProviderConfig(endpoint) + strings.Replace(createConfig("web-1", "ubuntu24.04", "running"),
+		"\n}\n", "\n  timeouts {\n    create = \"5s\"\n  }\n}\n", 1)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				PreConfig:   f.failNextProvision,
+				Config:      cfg,
+				ExpectError: regexp.MustCompile(`instance ` + first + ` is FAILED\s+\(PROVISIONING_FAILED\)(?s).*not\s+billed.*next\s+apply`),
+			},
+			{
+				// Tainted by the failed create, so it is replaced.
+				Config: cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("hivenet_instance.web", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("hivenet_instance.web", "id", second),
+					resource.TestCheckResourceAttr("hivenet_instance.web", "status", "RUNNING"),
+				),
+			},
+		},
+	})
+
+	want := []string{"create web-1 ubuntu24.04", "terminate " + first, "create web-1 ubuntu24.04", "terminate " + second}
 	if got := f.actionLog(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("API actions = %v, want %v", got, want)
 	}

@@ -16,7 +16,7 @@ import (
 var (
 	statusNames = []string{
 		"CREATED", "DEPLOYED", "STARTING", "RUNNING", "ERRORED",
-		"TERMINATING", "TERMINATED", "STOPPING", "STOPPED", "PAUSED",
+		"TERMINATING", "TERMINATED", "STOPPING", "STOPPED", "PAUSED", "FAILED",
 	}
 	terminationReasonNames = []string{"OTHER_UNKNOWN", "USER_INITIATED", "CREDIT_EXHAUSTION"}
 	guestReadyNames        = []string{"UNKNOWN", "READY", "DEGRADED"}
@@ -78,6 +78,20 @@ func (g *GuestReady) UnmarshalJSON(b []byte) error {
 		return fmt.Errorf("guest_ready: %w", err)
 	}
 	*g = GuestReady(strings.TrimPrefix(v, "GUEST_READY_"))
+	return nil
+}
+
+// StatusReason says why an instance last stopped, errored or ended, e.g.
+// "PROVISIONING_FAILED". Only used in messages, so anything but a name
+// decodes to empty instead of failing the read.
+type StatusReason string
+
+// UnmarshalJSON keeps a name and ignores anything else.
+func (r *StatusReason) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*r = StatusReason(s)
+	}
 	return nil
 }
 

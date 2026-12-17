@@ -1,5 +1,9 @@
 ## 0.1.1 (Unreleased)
 
+ENHANCEMENTS:
+
+* `hivenet_instance`: a create that ends in the new `FAILED` status fails right away instead of waiting until its timeout. The instance is tainted, so the next apply replaces it
+
 BUG FIXES:
 
 * `hivenet_instance`: `location` reads the API's new `location` field, so it stays the datacenter name (e.g. `france-2`) when the API's `region` becomes a region code

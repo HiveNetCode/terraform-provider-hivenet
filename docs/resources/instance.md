@@ -64,7 +64,7 @@ resource "hivenet_instance" "web" {
 - `resources` (String) Human-readable summary of the allocated hardware.
 - `size` (String) Headline shape, e.g. `8 x GPU`.
 - `started_at` (String) When the instance last entered `RUNNING` (RFC 3339). Null if it never has.
-- `status` (String) Lifecycle state, e.g. `RUNNING` or `STOPPED`. `PAUSED` means the host is unreachable; `ERRORED` means the instance failed to start or crashed. Both count as `running` for `power_state`.
+- `status` (String) Lifecycle state, e.g. `RUNNING` or `STOPPED`. `PAUSED` means the host is unreachable; `ERRORED` means the instance failed to start or crashed. Both count as `running` for `power_state`. `FAILED` means the create never got the instance running: it cannot be started, is not billed, and a create that ends in it fails and leaves the instance tainted.
 - `storage_gb` (Number) Disk provisioned for the instance, in GB.
 
 <a id="nestedblock--timeouts"></a>

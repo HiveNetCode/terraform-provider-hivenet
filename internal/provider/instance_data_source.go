@@ -64,7 +64,7 @@ func (d *instanceDataSource) Schema(ctx context.Context, req datasource.SchemaRe
 				Required:            true,
 			},
 			"name":   computedString("Display name."),
-			"status": computedString("Lifecycle state, e.g. `RUNNING`, `STOPPED` or `TERMINATED`."),
+			"status": computedString("Lifecycle state, e.g. `RUNNING`, `STOPPED`, `FAILED` or `TERMINATED`."),
 			"location": computedString("Datacenter the instance runs in, e.g. `france-2`. " +
 				"This is narrower than a region and cannot be used as the `region` filter of `hivenet_presets`."),
 			"gpu_type": computedString("GPU model, e.g. `RTX 4090`."),
